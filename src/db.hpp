@@ -7,6 +7,7 @@
 #pragma once
 
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -27,6 +28,22 @@ class Keepalive; // util/pg_recover.hpp; полный тип нужен толь
 }
 
 namespace db {
+
+// Отмена по обрыву клиента (wallet-api#71): когда клиент (или гейтвей по своему таймауту) закрыл
+// соединение, считать отчёт дальше бессмысленно — но Postgres без явной отмены досчитывает запрос
+// до конца и держит единственное ядро слабого хоста (Raspberry Pi 1), а очередь за слотом пула
+// копится из уже никому не нужных запросов. Проба "клиент ушёл" лежит в thread_local: HTTP-сервер
+// выставляет её на потоке запроса (main.cpp, pre-routing), db-слой опрашивает её раз в ~100 мс —
+// в ожидании слота пула (Pool::acquire) и пока идёт запрос (PQcancel). Без пробы (старт,
+// фоновые потоки, тесты, транзакции) — поведение прежнее.
+using ClientGoneProbe = std::function<bool()>;
+void set_client_gone_probe(ClientGoneProbe probe);
+
+// Запрос не выполнялся или отменён, потому что клиент ушёл. Не ошибка сервера: ответ писать некому.
+class Cancelled : public std::runtime_error {
+public:
+    Cancelled() : std::runtime_error("запрос отменён: клиент закрыл соединение") {}
+};
 
 struct Row {
     // SQL NULL -> "" — наша схема их не производит (везде NOT NULL/DEFAULT),
