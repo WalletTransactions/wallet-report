@@ -182,6 +182,24 @@ int main() {
         "REPORTS_DATABASE_URL",
         "строка подключения ролью wallet_reader к базе wallet-api, например "
         "postgresql://wallet_reader:wallet_reader@localhost:5432/wallet_api");
+    // Кэш ответов отчётов (wallet-report#31): сумма размеров тел, байт; 0 — выключен.
+    // По умолчанию 16 МиБ (mem_limit сервиса 64 МиБ; на Raspberry Pi 1 запаса хватает).
+    {
+        std::string raw = env_or("REPORT_CACHE_MAX_BYTES", "16777216");
+        long long v = -1;
+        try {
+            std::size_t used = 0;
+            v = std::stoll(raw, &used);
+            if (used != raw.size()) v = -1;
+        } catch (const std::exception&) {
+            v = -1;
+        }
+        if (v < 0) {
+            applog::error("REPORT_CACHE_MAX_BYTES должен быть целым >= 0, получено: " + raw);
+            return 1;
+        }
+        state.report_cache = std::make_unique<report_cache::Cache>(static_cast<std::size_t>(v));
+    }
     int reports_db_pool_size = std::stoi(env_or("REPORTS_DB_POOL_SIZE", "8"));
     // < 1 отдельно от Pool(size == 0) — там size типа std::size_t, и
     // отрицательное int при касте в него стало бы огромным числом (попыткой

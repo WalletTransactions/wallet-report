@@ -146,6 +146,16 @@ std::optional<std::string> find_ledger_for_user(db::Database& db, const std::str
     return res.rows[0].fields.at(0);
 }
 
+std::string stream_validator(db::Database& db, const std::string& ledger_id) {
+    auto res = db.exec(
+        "SELECT id::text, seq FROM change_stream "
+        "WHERE id = $1::uuid OR id = '00000000-0000-0000-0000-000000000001'::uuid ORDER BY id",
+        {ledger_id});
+    std::string out;
+    for (const auto& row : res.rows) out += row.fields.at(0) + "=" + row.fields.at(1) + ";";
+    return out;
+}
+
 std::optional<std::string> resolve_eq_currency(db::Database& db, const std::string& iso_code,
                                                 const std::string& ledger_id) {
     auto res = db.exec(

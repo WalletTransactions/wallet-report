@@ -9,6 +9,7 @@
 #include <string>
 
 #include "db.hpp"
+#include "report_cache.hpp"
 #include "util/jwks.hpp"
 
 struct AppState {
@@ -30,4 +31,7 @@ struct AppState {
     // (main.cpp) экземпляров Database — вызывающий код (reports.cpp) берёт
     // одно на время вызова через reports_pool->acquire().
     std::unique_ptr<db::Pool> reports_pool;
+
+    // Кэш ответов отчётов (wallet-report#31), REPORT_CACHE_MAX_BYTES; nullptr/0 — выключен.
+    std::unique_ptr<report_cache::Cache> report_cache;
 };

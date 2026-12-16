@@ -18,6 +18,11 @@ namespace reports_repo {
 // см. reports.hpp, шапка файла, почему это read-only путь).
 std::optional<std::string> find_ledger_for_user(db::Database& db, const std::string& user_id);
 
+// Валидатор кэша отчётов (wallet-report#31): seq потока леджера и общего потока справочников
+// (change_stream). Любая запись в леджер или в общие валюты/курсы выделяет seq, поэтому строка
+// меняется при любом изменении данных, от которых зависят отчёты.
+std::string stream_validator(db::Database& db, const std::string& ledger_id);
+
 // ISO-код -> uuid валюты; предпочитает ЛЕДЖЕР-СВОЮ копию общей валюте с тем
 // же кодом (тот же приём, что разрешение курса в f_balance_to_date.sql).
 // nullopt — валюты с таким ISO-кодом, видимой этому леджеру, не нашлось.
