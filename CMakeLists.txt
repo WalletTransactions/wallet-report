@@ -100,6 +100,7 @@ add_executable(wallet_report
     src/db.cpp
     src/reports.cpp
     src/reports_repo.cpp
+    src/report_cache.cpp
     src/docs.cpp
     ${WALLET_COMMON_DIR}/util/base64.cpp
     ${WALLET_COMMON_DIR}/util/crypto.cpp

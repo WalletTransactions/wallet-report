@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "nlohmann/json.hpp"
+#include "report_cache.hpp"
 #include "reports_repo.hpp"
 #include "session.hpp"
 #include "util/log.hpp"
@@ -958,46 +959,101 @@ void handle_admin_icons(AppState& state, const httplib::Request& req, httplib::R
 
 } // namespace
 
+
+// Кэш ответов (wallet-report#31): отчёт зависит только от данных леджера и общих справочников,
+// а любая запись выделяет seq — см. report_cache.hpp. Ключ — пользователь + путь + параметры
+// (as_user_id у админа входит в параметры); валидатор — stream_validator леджера. Ошибки,
+// пустые ответы и неаутентифицированные запросы в кэш не идут и не берутся из него.
+// Заголовок X-Report-Cache: hit|miss — для проверки и замеров.
+using ReportHandler = void (*)(AppState&, const httplib::Request&, httplib::Response&);
+
+void handle_cached(AppState& state, ReportHandler handler, const httplib::Request& req,
+                   httplib::Response& res) {
+    if (!state.report_cache || !state.report_cache->enabled()) {
+        handler(state, req, res);
+        return;
+    }
+    auto user = session::current_user(req, *state.jwks);
+    if (!user) { // ответит сам обработчик (401)
+        handler(state, req, res);
+        return;
+    }
+    httplib::Response scratch; // 403 от resolve_subject_user_id пишем не в настоящий ответ
+    auto subject_id = resolve_subject_user_id(*user, req, scratch);
+    if (!subject_id) {
+        handler(state, req, res);
+        return;
+    }
+    std::string ledger_id;
+    std::string validator;
+    {
+        auto lease = state.reports_pool->acquire();
+        auto ledger = reports_repo::find_ledger_for_user(*lease, *subject_id);
+        if (ledger) {
+            ledger_id = *ledger;
+            validator = ledger_id + "|" + reports_repo::stream_validator(*lease, ledger_id);
+        }
+    }
+    if (ledger_id.empty()) { // леджера нет — отчёт пуст и дёшев
+        handler(state, req, res);
+        return;
+    }
+    std::string key = *subject_id + "\n" + req.path + "?";
+    for (const auto& p : req.params) key += p.first + "=" + p.second + "&";
+    std::string body;
+    if (state.report_cache->get(key, validator, &body)) {
+        applog::set_route("GET " + req.path);
+        res.set_content(body, kJsonContentType);
+        res.set_header("X-Report-Cache", "hit");
+        return;
+    }
+    handler(state, req, res);
+    if ((res.status == -1 || res.status == 200) && !res.body.empty()) {
+        state.report_cache->put(key, validator, res.body);
+    }
+    res.set_header("X-Report-Cache", "miss");
+}
+
 void register_routes(httplib::Server& svr, AppState& state) {
     svr.Get("/api/reports/balance", [&state](const httplib::Request& req, httplib::Response& res) {
-        handle_balance(state, req, res);
+        handle_cached(state, handle_balance, req, res);
     });
     svr.Get("/api/reports/balance-at-dates",
             [&state](const httplib::Request& req, httplib::Response& res) {
-                handle_balance_at_dates(state, req, res);
+                handle_cached(state, handle_balance_at_dates, req, res);
             });
     svr.Get("/api/reports/balance-series",
             [&state](const httplib::Request& req, httplib::Response& res) {
-                handle_balance_series(state, req, res);
+                handle_cached(state, handle_balance_series, req, res);
             });
     svr.Get("/api/reports/income", [&state](const httplib::Request& req, httplib::Response& res) {
-        handle_income(state, req, res);
+        handle_cached(state, handle_income, req, res);
     });
     svr.Get("/api/reports/expense", [&state](const httplib::Request& req, httplib::Response& res) {
-        handle_expense(state, req, res);
+        handle_cached(state, handle_expense, req, res);
     });
     svr.Get("/api/reports/expense-structure",
             [&state](const httplib::Request& req, httplib::Response& res) {
-                handle_expense_structure(state, req, res);
+                handle_cached(state, handle_expense_structure, req, res);
             });
     svr.Get("/api/reports/expense-by-category-by-month",
             [&state](const httplib::Request& req, httplib::Response& res) {
-                handle_expense_by_category_by_month(state, req, res);
+                handle_cached(state, handle_expense_by_category_by_month, req, res);
             });
     svr.Get("/api/reports/income-expense-by-month",
             [&state](const httplib::Request& req, httplib::Response& res) {
-                handle_income_expense_by_month(state, req, res);
+                handle_cached(state, handle_income_expense_by_month, req, res);
             });
     svr.Get("/api/reports/expense-by-weekday",
             [&state](const httplib::Request& req, httplib::Response& res) {
-                handle_expense_by_weekday(state, req, res);
+                handle_cached(state, handle_expense_by_weekday, req, res);
             });
     svr.Get("/api/reports/expense-biggest-moves",
             [&state](const httplib::Request& req, httplib::Response& res) {
-                handle_expense_biggest_moves(state, req, res);
+                handle_cached(state, handle_expense_biggest_moves, req, res);
             });
     svr.Get("/api/reports/operations", [&state](const httplib::Request& req, httplib::Response& res) {
-        handle_operations(state, req, res);
+        handle_cached(state, handle_operations, req, res);
     });
     svr.Get("/api/reports/currencies", [&state](const httplib::Request& req, httplib::Response& res) {
         handle_currencies(state, req, res);
@@ -1006,20 +1062,20 @@ void register_routes(httplib::Server& svr, AppState& state) {
         handle_accounts(state, req, res);
     });
     svr.Get("/api/reports/data-range", [&state](const httplib::Request& req, httplib::Response& res) {
-        handle_data_range(state, req, res);
+        handle_cached(state, handle_data_range, req, res);
     });
     svr.Get("/api/reports/assets", [&state](const httplib::Request& req, httplib::Response& res) {
-        handle_assets(state, req, res);
+        handle_cached(state, handle_assets, req, res);
     });
     svr.Get("/api/reports/debts", [&state](const httplib::Request& req, httplib::Response& res) {
-        handle_debts(state, req, res);
+        handle_cached(state, handle_debts, req, res);
     });
     svr.Get("/api/reports/counterparties", [&state](const httplib::Request& req, httplib::Response& res) {
-        handle_counterparties(state, req, res);
+        handle_cached(state, handle_counterparties, req, res);
     });
     svr.Get("/api/reports/wallet-turnover",
             [&state](const httplib::Request& req, httplib::Response& res) {
-                handle_wallet_turnover(state, req, res);
+                handle_cached(state, handle_wallet_turnover, req, res);
             });
     svr.Get("/api/reports/icons", [&state](const httplib::Request& req, httplib::Response& res) {
         handle_icons(state, req, res);
