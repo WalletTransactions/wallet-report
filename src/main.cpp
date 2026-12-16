@@ -222,6 +222,10 @@ int main() {
     // Трейс-контекст, затем iss/aud/scope токена (access.hpp) — до
     // хендлеров, одной точкой на все маршруты.
     svr.set_pre_routing_handler([&state](const httplib::Request& req, httplib::Response& res) {
+        // Проба "клиент (или гейтвей по таймауту) закрыл соединение" — для отмены запросов к БД
+        // (db::set_client_gone_probe, wallet-api#71). Копия функции, а не ссылка на req: сокет
+        // захвачен по значению. Перезаписывается на каждом запросе потока, поэтому устаревшей не бывает.
+        db::set_client_gone_probe(req.is_connection_closed);
         handle_pre_routing(req, res);
         return authz::gate(req, res, *state.jwks);
     });
@@ -235,6 +239,10 @@ int main() {
             std::string message = "internal error";
             try {
                 if (ep) std::rethrow_exception(ep);
+            } catch (const db::Cancelled&) {
+                // Клиент ушёл — отвечать некому (nginx-подобный 499), это не ошибка сервера.
+                res.status = 499;
+                return;
             } catch (const std::exception& e) {
                 message = e.what();
             }

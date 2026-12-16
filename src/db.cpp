@@ -1,6 +1,8 @@
 #include "db.hpp"
 
+#include <cerrno>
 #include <chrono>
+#include <poll.h>
 #include <stdexcept>
 
 #include <libpq-fe.h>
@@ -28,6 +30,46 @@ const std::unordered_set<std::string>& builtin_mask_param_names() {
 } // namespace
 
 namespace db {
+
+namespace {
+thread_local ClientGoneProbe g_client_gone;
+
+bool client_gone() { return g_client_gone && g_client_gone(); }
+
+// PQsendQueryParams + опрос сокета с проверкой "клиент ушёл": при обрыве — PQcancel и ожидание
+// ответа сервера об отмене (иначе соединение вернулось бы в пул занятым). nullptr — соединение
+// потеряно; cancelled == true — запрос отменён нами.
+PGresult* exec_cancellable(PGconn* conn, const std::string& sql, int n_params, const char* const* values,
+                           bool* cancelled) {
+    *cancelled = false;
+    if (PQsendQueryParams(conn, sql.c_str(), n_params, nullptr, values, nullptr, nullptr, 0) == 0) return nullptr;
+    bool cancel_sent = false;
+    for (;;) {
+        pollfd pfd{PQsocket(conn), POLLIN, 0};
+        int pr = ::poll(&pfd, 1, 100);
+        if (pr < 0 && errno != EINTR) break;
+        if (pr > 0 && PQconsumeInput(conn) == 0) break; // соединение умерло
+        if (PQisBusy(conn) == 0) break;
+        if (!cancel_sent && client_gone()) {
+            if (PGcancel* cn = PQgetCancel(conn)) {
+                char errbuf[256];
+                PQcancel(cn, errbuf, sizeof(errbuf));
+                PQfreeCancel(cn);
+            }
+            cancel_sent = true;
+            *cancelled = true;
+        }
+    }
+    // Забираем все результаты до конца (иначе соединение остаётся занятым); возвращаем первый.
+    PGresult* first = nullptr;
+    while (PGresult* r = PQgetResult(conn)) {
+        if (first == nullptr) first = r; else PQclear(r);
+    }
+    return first;
+}
+} // namespace
+
+void set_client_gone_probe(ClientGoneProbe probe) { g_client_gone = std::move(probe); }
 
 Database::Database(const std::string& conninfo, bool log_params,
                     const std::unordered_set<std::string>& mask_param_names)
@@ -100,8 +142,26 @@ Result Database::exec_locked(const std::string& sql, const std::vector<std::stri
     // одного запроса включала бы чужое время выполнения — вводило бы в
     // заблуждение).
     auto started = std::chrono::steady_clock::now();
-    PGresult* res = pg_recover::exec_params(conn_, sql, static_cast<int>(values.size()), values.data(),
-                                            in_transaction_);
+    PGresult* res = nullptr;
+    bool cancelled = false;
+    if (g_client_gone && !in_transaction_) {
+        // Та же проверка сокета перед запросом, что внутри exec_params (мёртвое соединение).
+        std::string revive_error;
+        pg_recover::revive(conn_, &revive_error);
+        res = exec_cancellable(conn_, sql, static_cast<int>(values.size()), values.data(), &cancelled);
+        if (cancelled) {
+            if (res != nullptr) PQclear(res);
+            applog::info("db query cancelled: client gone", {{"event", "db_query_cancelled"}, {"sql", sql}});
+            throw Cancelled();
+        }
+        // Соединение оборвалось посреди запроса — прежний путь с повтором чтения.
+        if (res == nullptr) {
+            res = pg_recover::exec_params(conn_, sql, static_cast<int>(values.size()), values.data(), in_transaction_);
+        }
+    } else {
+        res = pg_recover::exec_params(conn_, sql, static_cast<int>(values.size()), values.data(),
+                                      in_transaction_);
+    }
     double duration_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started)
             .count();
@@ -240,7 +300,18 @@ Pool::Lease::~Lease() {
 
 Pool::Lease Pool::acquire() {
     std::unique_lock<std::mutex> lock(mutex_);
-    cv_.wait(lock, [this] { return !idle_.empty(); });
+    if (!g_client_gone) {
+        cv_.wait(lock, [this] { return !idle_.empty(); });
+    } else {
+        // Ждём слот короткими отрезками: клиент ушёл — не занимать очередь (и потом слот) впустую.
+        while (!cv_.wait_for(lock, std::chrono::milliseconds(100), [this] { return !idle_.empty(); })) {
+            if (client_gone()) {
+                applog::info("pool acquire cancelled: client gone", {{"event", "pool_acquire_cancelled"}});
+                throw Cancelled();
+            }
+        }
+        if (client_gone()) throw Cancelled(); // слот есть, но клиента уже нет — не запускать запрос
+    }
     Database* conn = idle_.back();
     idle_.pop_back();
     return Lease(this, conn);
