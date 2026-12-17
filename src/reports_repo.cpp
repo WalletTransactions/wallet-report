@@ -7,6 +7,7 @@
 #include <unordered_set>
 
 #include "util/log.hpp"
+#include "window_memo.hpp"
 
 using nlohmann::json;
 
@@ -431,6 +432,20 @@ ReportResult expense_by_category_for_period(db::Database& db, const std::string&
 
 namespace {
 
+// expense_by_category_for_period через общий расчёт окна (wallet-report#32): без memo или
+// с выключенным — прямой вызов. Ключ — все входы функции, кроме соединения.
+ReportResult category_window(db::Database& db, const CategoryMemo& memo, const std::string& ledger_id,
+                             const std::string& from, const std::string& to,
+                             const std::string& eq_currency_uuid) {
+    if (!memo.memo || !memo.memo->enabled() || memo.validator.empty()) {
+        return expense_by_category_for_period(db, ledger_id, from, to, eq_currency_uuid);
+    }
+    std::string key = ledger_id + "|" + from + "|" + to + "|" + eq_currency_uuid;
+    return memo.memo->get_or_compute(key, memo.validator, [&] {
+        return expense_by_category_for_period(db, ledger_id, from, to, eq_currency_uuid);
+    });
+}
+
 // ""  (SQL NULL, см. db.cpp) -> nullopt; текст, который не парсится как
 // число, тоже nullopt — быть щедрее тут незачем, оба случая рисуются
 // одинаково ("~"/null) на клиенте.
@@ -458,10 +473,11 @@ StructureResult expense_structure_for_period(db::Database& db, const std::string
                                               const std::string& from, const std::string& to,
                                               const std::string& eq_currency_uuid,
                                               const std::optional<std::string>& cmp_from,
-                                              const std::optional<std::string>& cmp_to) {
+                                              const std::optional<std::string>& cmp_to,
+                                              const CategoryMemo& memo) {
     StructureResult out;
 
-    auto now_r = expense_by_category_for_period(db, ledger_id, from, to, eq_currency_uuid);
+    auto now_r = category_window(db, memo, ledger_id, from, to, eq_currency_uuid);
     out.total_eq = now_r.total_eq;
     out.incomplete = now_r.incomplete;
     double total_now = parse_opt_double(now_r.total_eq).value_or(0.0);
@@ -477,7 +493,7 @@ StructureResult expense_structure_for_period(db::Database& db, const std::string
     double total_before = 0.0;
 
     if (has_cmp) {
-        auto before_r = expense_by_category_for_period(db, ledger_id, *cmp_from, *cmp_to, eq_currency_uuid);
+        auto before_r = category_window(db, memo, ledger_id, *cmp_from, *cmp_to, eq_currency_uuid);
         out.compared = true;
         out.total_eq_before = before_r.total_eq;
         out.incomplete = out.incomplete || before_r.incomplete;
@@ -643,15 +659,16 @@ WeekdayResult expense_by_weekday(db::Database& db, const std::string& ledger_id,
 BiggestMovesResult expense_biggest_moves(db::Database& db, const std::string& ledger_id,
                                           const std::string& from, const std::string& to,
                                           const std::string& cmp_from, const std::string& cmp_to,
-                                          const std::string& eq_currency_uuid, int limit) {
+                                          const std::string& eq_currency_uuid, int limit,
+                                          const CategoryMemo& memo) {
     BiggestMovesResult out;
 
     // Переиспользуем ПЛОСКИЙ список по категории (не expense_structure_for_period
     // — той нужны проценты от total_eq, здесь важна только абсолютная сумма
     // каждой категории в обоих периодах) — дважды, тем же приёмом мёржа по
     // account_uuid, что и структура выше.
-    auto now_r = expense_by_category_for_period(db, ledger_id, from, to, eq_currency_uuid);
-    auto before_r = expense_by_category_for_period(db, ledger_id, cmp_from, cmp_to, eq_currency_uuid);
+    auto now_r = category_window(db, memo, ledger_id, from, to, eq_currency_uuid);
+    auto before_r = category_window(db, memo, ledger_id, cmp_from, cmp_to, eq_currency_uuid);
     out.incomplete = now_r.incomplete || before_r.incomplete;
 
     std::unordered_map<std::string, json> before_by_uuid;
