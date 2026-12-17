@@ -10,6 +10,7 @@
 
 #include "db.hpp"
 #include "report_cache.hpp"
+#include "window_memo.hpp"
 #include "util/jwks.hpp"
 
 struct AppState {
@@ -34,4 +35,8 @@ struct AppState {
 
     // Кэш ответов отчётов (wallet-report#31), REPORT_CACHE_MAX_BYTES; nullptr/0 — выключен.
     std::unique_ptr<report_cache::Cache> report_cache;
+
+    // Общий расчёт «расход по категориям за окно» между /expense-structure и
+    // /expense-biggest-moves (wallet-report#32), WINDOW_MEMO_MAX_ENTRIES; nullptr/0 — выключен.
+    std::unique_ptr<window_memo::Memo> window_memo;
 };

@@ -207,6 +207,13 @@ void handle_expense(AppState& state, const httplib::Request& req, httplib::Respo
     res.set_content(result_to_json(result, ctx->eq_currency_uuid).dump(), kJsonContentType);
 }
 
+// Общий расчёт окон по категориям (wallet-report#32, см. window_memo.hpp): валидатор тот же,
+// что у кэша ответов, — seq леджера и справочников на момент запроса. Выключен — пустой memo.
+reports_repo::CategoryMemo category_memo(AppState& state, db::Database& db, const std::string& ledger_id) {
+    if (!state.window_memo || !state.window_memo->enabled()) return {};
+    return {state.window_memo.get(), ledger_id + "|" + reports_repo::stream_validator(db, ledger_id)};
+}
+
 // "Структура расходов" (Design/.../Отчёты - веб.dc.html, экран "структура") —
 // доля каждой категории в расходе за период, с необязательным сравнением
 // периодов (cmp_from/cmp_to). В отличие от /balance,/income,/expense
@@ -241,9 +248,10 @@ void handle_expense_structure(AppState& state, const httplib::Request& req, http
 
     reports_repo::StructureResult result;
     if (!ctx->ledger_id.empty()) {
+        auto lease = state.reports_pool->acquire();
         result = reports_repo::expense_structure_for_period(
-            *state.reports_pool->acquire(), ctx->ledger_id, req.get_param_value("from"), req.get_param_value("to"),
-            ctx->eq_currency_uuid, cmp_from, cmp_to);
+            *lease, ctx->ledger_id, req.get_param_value("from"), req.get_param_value("to"),
+            ctx->eq_currency_uuid, cmp_from, cmp_to, category_memo(state, *lease, ctx->ledger_id));
     }
 
     json body = {
@@ -380,9 +388,11 @@ void handle_expense_biggest_moves(AppState& state, const httplib::Request& req, 
 
     reports_repo::BiggestMovesResult result;
     if (!ctx->ledger_id.empty()) {
+        auto lease = state.reports_pool->acquire();
         result = reports_repo::expense_biggest_moves(
-            *state.reports_pool->acquire(), ctx->ledger_id, req.get_param_value("from"), req.get_param_value("to"),
-            req.get_param_value("cmp_from"), req.get_param_value("cmp_to"), ctx->eq_currency_uuid, limit);
+            *lease, ctx->ledger_id, req.get_param_value("from"), req.get_param_value("to"),
+            req.get_param_value("cmp_from"), req.get_param_value("cmp_to"), ctx->eq_currency_uuid, limit,
+            category_memo(state, *lease, ctx->ledger_id));
     }
     json body = {
         {"rows", result.rows},

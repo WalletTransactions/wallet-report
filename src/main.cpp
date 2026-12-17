@@ -200,6 +200,23 @@ int main() {
         }
         state.report_cache = std::make_unique<report_cache::Cache>(static_cast<std::size_t>(v));
     }
+    // Общий расчёт окна категорий (wallet-report#32): число записей, 0 — выключен.
+    {
+        std::string raw = env_or("WINDOW_MEMO_MAX_ENTRIES", "128");
+        long long v = -1;
+        try {
+            std::size_t used = 0;
+            v = std::stoll(raw, &used);
+            if (used != raw.size()) v = -1;
+        } catch (const std::exception&) {
+            v = -1;
+        }
+        if (v < 0) {
+            applog::error("WINDOW_MEMO_MAX_ENTRIES должен быть целым >= 0, получено: " + raw);
+            return 1;
+        }
+        state.window_memo = std::make_unique<window_memo::Memo>(static_cast<std::size_t>(v));
+    }
     int reports_db_pool_size = std::stoi(env_or("REPORTS_DB_POOL_SIZE", "8"));
     // < 1 отдельно от Pool(size == 0) — там size типа std::size_t, и
     // отрицательное int при касте в него стало бы огромным числом (попыткой

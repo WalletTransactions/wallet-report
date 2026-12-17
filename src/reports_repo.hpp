@@ -12,6 +12,10 @@
 #include "db.hpp"
 #include "nlohmann/json.hpp"
 
+namespace window_memo {
+class Memo;
+}
+
 namespace reports_repo {
 
 // nullopt — у пользователя ещё нет ни одного леджера (не провизионирует —
@@ -190,6 +194,14 @@ ReportResult expense_by_category_for_period(db::Database& db, const std::string&
                                               const std::string& from, const std::string& to,
                                               const std::string& eq_currency_uuid);
 
+// Общий расчёт окна между эндпоинтами (wallet-report#32, см. window_memo.hpp): один и тот же
+// (леджер, окно, валюта) в /expense-structure и /expense-biggest-moves считается один раз,
+// пока валидатор (seq леджера и справочников) не изменился. nullptr — без общего расчёта.
+struct CategoryMemo {
+    window_memo::Memo* memo = nullptr;
+    std::string validator;
+};
+
 // "Структура расходов" (Design/.../Отчёты - веб.dc.html, экран "структура",
 // GET /api/reports/expense-structure) — доля каждой категории в расходе за
 // период (rows.pct — строка "24.3", проценты, без "%") плюс, если задан
@@ -222,7 +234,8 @@ StructureResult expense_structure_for_period(db::Database& db, const std::string
                                               const std::string& from, const std::string& to,
                                               const std::string& eq_currency_uuid,
                                               const std::optional<std::string>& cmp_from,
-                                              const std::optional<std::string>& cmp_to);
+                                              const std::optional<std::string>& cmp_to,
+                                              const CategoryMemo& memo = {});
 
 // Расход «категория × календарный месяц» (GET /api/reports/expense-by-category-by-month,
 // change add-category-month-analytics) — обёртка над f_expense_by_category_by_month.
@@ -309,7 +322,8 @@ struct BiggestMovesResult {
 BiggestMovesResult expense_biggest_moves(db::Database& db, const std::string& ledger_id,
                                           const std::string& from, const std::string& to,
                                           const std::string& cmp_from, const std::string& cmp_to,
-                                          const std::string& eq_currency_uuid, int limit);
+                                          const std::string& eq_currency_uuid, int limit,
+                                          const CategoryMemo& memo = {});
 
 // "Список операций" (Design/.../Отчёты - веб (офлайн).html, вид 'ops',
 // GET /api/reports/operations) — страница операций периода, сортировка по

@@ -18,6 +18,7 @@ if(WALLET_REPORT_BUILD_INTEGRATION_TESTS)
         test_main.cpp
         test_reports.cpp
         test_currency_routes.cpp
+        test_window_memo.cpp
 
         ${CMAKE_SOURCE_DIR}/src/db.cpp
         ${CMAKE_SOURCE_DIR}/src/reports_repo.cpp
