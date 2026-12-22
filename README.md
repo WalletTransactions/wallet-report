@@ -256,3 +256,10 @@ Change `add-internal-mtls` (wallet-infra, шаг 7). `INTERNAL_MTLS=true` (ег�
 Повторный `GET /api/reports/*` (balance, income, expense, expense-structure, expense-by-category-by-month, income-expense-by-month, expense-by-weekday, expense-biggest-moves, operations, assets, debts, counterparties, wallet-turnover, balance-at-dates, balance-series, data-range) отдаётся из памяти, пока не менялись seq потока леджера пользователя и общего потока справочников в `change_stream` (любая запись выделяет seq, явной инвалидации нет). Ключ — пользователь + путь + параметры; в ответе заголовок `X-Report-Cache: hit|miss`. Не кэшируются `currencies` (читает настройки пользователя), `accounts`, `icons`, admin. `REPORT_CACHE_MAX_BYTES` — сумма размеров тел, по умолчанию `16777216` (16 МиБ), `0` — выключен, не целое неотрицательное — ошибка старта. Правка данных мимо API (SQL вручную, восстановление дампа) seq не меняет: после неё перезапустить сервис или выставить `REPORT_CACHE_MAX_BYTES=0`.
 
 Общий расчёт окна по категориям (wallet-report#32): `/expense-structure` и `/expense-biggest-moves` приходят вкладкой отдельными запросами и считают одни и те же окна, поэтому `f_expanse_by_category_for_period` по одному ключу (леджер, `from`, `to`, валюта эквивалента) считается один раз, пока не менялись те же seq; параллельные запросы ждут общий расчёт. `WINDOW_MEMO_MAX_ENTRIES` — число записей, по умолчанию `128`, `0` — выключен, не целое неотрицательное — ошибка старта. Те же оговорки про правку данных мимо API.
+
+## Артефакт для Raspberry Pi
+
+Тег `vX.Y.Z-rc.N` публикует не только образ, но и пакет
+`ghcr.io/wallettransactions/wallet-report-armv6` с бинарником под ARMv6 (Pi 1 B),
+финальный тег копирует его без пересборки. Собирает общий workflow
+`service-armv6.yml` в wallet-infra, ставит на Pi `infra/rpi/install.sh` там же.
