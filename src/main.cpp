@@ -22,6 +22,7 @@
 #include "net/tls.hpp"
 #include "access.hpp"
 #include "app_state.hpp"
+#include "body_log.hpp"
 #include "docs.hpp"
 #include "httplib.h"
 #include "nlohmann/json.hpp"
@@ -97,34 +98,6 @@ std::string strip_trailing_slash(std::string url) {
     return url;
 }
 
-// Не льём в лог мегабайтные тела целиком — отчёты (особенно /operations) тоже
-// могут быть немаленькими.
-//
-// Лимит — в СЫРЫХ байтах тела, не в байтах итоговой строки лога: на
-// бинарных телах непечатные байты при JSON-экранировании раздуваются до
-// 6 символов каждый — при старом лимите 4096 байт это ломало journald
-// (резал строку на куски, `CONTAINER_PARTIAL_MESSAGE:true`) и fluent-bit
-// (строгий JSON-парсер app_json падал на оборванном куске, запись
-// оставалась без level/service/trace_id/msg — только сырой "message"),
-// см. подробный разбор в wallet-api/src/main.cpp.
-constexpr std::size_t kMaxLoggedBodyBytes = 1024;
-
-std::string truncate_body(const std::string& body) {
-    if (body.size() <= kMaxLoggedBodyBytes) return body;
-    return body.substr(0, kMaxLoggedBodyBytes) + "...(обрезано, всего " +
-           std::to_string(body.size()) + " байт)";
-}
-
-// Тело ответа для debug-лога. httplib сжимает res.body ДО вызова логгера
-// (CPPHTTPLIB_ZLIB_SUPPORT + Accept-Encoding клиента, см. CMakeLists.txt) —
-// в лог шли байты gzip, нечитаемые. Сжатое тело не пишем, только кодировку
-// и размер.
-std::string loggable_response_body(const httplib::Response& res) {
-    std::string encoding = res.get_header_value("Content-Encoding");
-    if (!encoding.empty()) return "(сжато " + encoding + ", " + std::to_string(res.body.size()) + " байт)";
-    return truncate_body(res.body);
-}
-
 std::string default_log_dir() {
 #ifdef _WIN32
     return "logs";
@@ -155,6 +128,8 @@ int main() {
 
     std::string log_dir = env_or("LOG_DIR", default_log_dir());
     if (log_dir == "stdout" || log_dir == "-") log_dir.clear();
+    // Тела запросов/ответов в debug-логе — только для отладки (body_log.hpp).
+    const bool log_bodies = env_or("LOG_BODIES", "") == "1";
     applog::init(log_dir, "wallet-report");
 
     // build_info для /metrics (см. util/metrics.cpp) — один раз здесь, до
@@ -287,7 +262,7 @@ int main() {
                              "application/json");
         });
 
-    svr.set_logger([](const httplib::Request& req, const httplib::Response& res) {
+    svr.set_logger([log_bodies](const httplib::Request& req, const httplib::Response& res) {
         // Метрики — на ВСЕ запросы, включая /healthz и сам /metrics: в
         // отличие от access-лога ниже, кардинальность здесь уже ограничена
         // applog::current_route() (см. util/metrics.hpp), а знать RPS/
@@ -316,9 +291,7 @@ int main() {
         applog::info(req.method + " " + req.path + " -> " + std::to_string(res.status),
                      {{"event", "request_finished"}, {"duration_ms", applog::request_duration_ms()}});
         applog::debug(req.method + " " + req.path,
-                      {{"event", "request_body"},
-                       {"request_body", truncate_body(req.body)},
-                       {"response_body", loggable_response_body(res)}});
+                      bodylog::details(req, res, log_bodies));
         applog::clear_request_context();
 
 #ifdef __GLIBC__

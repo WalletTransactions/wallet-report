@@ -64,17 +64,17 @@ std::string format(const std::tm& tm, const char* fmt) {
 int level_rank(const std::string& level) {
     if (level == "error") return 3;
     if (level == "warn") return 2;
-    if (level == "info") return 1;
-    return 0;
+    if (level == "debug") return 0;
+    return 1; // info
 }
 
 // Минимальный уровень из LOG_LEVEL (см. log.hpp) — static, читается один раз:
 // окружение процесса после старта не меняется, а getenv на каждую строку лога
-// незачем. Не задана/не распознана — debug (ранг 0), пишется всё.
+// незачем. Не задана/не распознана — info: debug включают только явно.
 int min_level_rank() {
     static const int rank = [] {
         const char* v = std::getenv("LOG_LEVEL");
-        return v != nullptr ? level_rank(v) : 0;
+        return level_rank(v != nullptr ? v : "info");
     }();
     return rank;
 }

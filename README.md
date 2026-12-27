@@ -216,6 +216,10 @@ cp .env.example .env
   вообще все остальные запросы на всё время своего выполнения.
 - `PORT` — по умолчанию `8084` (у google-auth занят `8080`, у wallet-api —
   `8082`, у wallet-web — `8083`, у гейтвея — `8090`).
+- `LOG_LEVEL` — `error`/`warn`/`info`/`debug`, по умолчанию `info`.
+- `LOG_BODIES` — `1`, чтобы в debug-строке `request_body` были сами тела
+  запросов и ответов, а не только их размеры. Только для локальной отладки:
+  в телах суммы и комментарии.
 - `LOG_SQL_PARAMS`/`LOG_SQL_MASK_PARAMS` — см. README google-auth,
   "Логирование".
 
