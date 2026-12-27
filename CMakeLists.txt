@@ -219,3 +219,10 @@ if(WALLET_REPORT_BUILD_INTEGRATION_TESTS OR WALLET_REPORT_BUILD_LOADTEST_SEED)
     endif()
     add_subdirectory(tests_integration)
 endif()
+
+# Юнит-тесты (без Postgres). Включает CI; сборки образов tests/ не копируют.
+option(WALLET_REPORT_BUILD_TESTS "Собирать юнит-тесты wallet_report_tests" OFF)
+if(WALLET_REPORT_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

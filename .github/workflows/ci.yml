@@ -1,5 +1,4 @@
-# Сборка Docker-образа на каждый push в main и на pull request. Юнит-тестов
-# нет; сборка образа — это и есть проверка, что сервис компилируется.
+# Юнит-тесты и сборка Docker-образа на каждый push в main и на pull request.
 #
 # Выкат и интеграционные тесты — не здесь: им нужен живой стек на машине
 # разработчика, это делает Jenkins (BuildPlatform). См. org/docs/TODO_ci.md.
@@ -24,6 +23,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    # Тот же базовый образ, что build-стадия Containerfile: тесты собираются
+    # теми же компилятором и библиотеками, что и сам сервис.
+    container: debian:bookworm-slim
+    timeout-minutes: 20
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+              build-essential cmake libssl-dev libpq-dev zlib1g-dev pkg-config \
+              git ca-certificates
+
+      - uses: actions/checkout@v5
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DWALLET_REPORT_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --target wallet_report_tests -j"$(nproc)"
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
   docker-image:
     name: Docker image
     if: ${{ !inputs.skip-image }}

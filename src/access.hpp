@@ -17,8 +17,12 @@ namespace authz {
 
 inline constexpr const char* kAudience = "wallet-report";
 
-// Какой scope нужен запросу. Пустая строка — эндпоинт без токена
-// (/healthz, /docs, ...) или не наш путь: проверять нечего.
+// Служебные пути без токена (/healthz, /docs, ...) — полный список открытого.
+bool is_service_path(const std::string& path);
+
+// Какой scope нужен запросу. Пусто — путь служебный (is_service_path) либо
+// неизвестный: на неизвестный gate отвечает 404, поэтому новый маршрут надо
+// внести сюда (следит tests/test_route_coverage.cpp).
 std::string required_scope(const std::string& method, const std::string& path);
 
 httplib::Server::HandlerResponse gate(const httplib::Request& req, httplib::Response& res, jwks::Cache& jwks_cache);
