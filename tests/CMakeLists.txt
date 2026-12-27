@@ -2,6 +2,7 @@
 add_executable(wallet_report_tests
     test_main.cpp
     test_route_coverage.cpp
+    test_body_log.cpp
 
     ${CMAKE_SOURCE_DIR}/src/access.cpp
     ${CMAKE_SOURCE_DIR}/src/session.cpp

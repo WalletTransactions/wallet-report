@@ -77,8 +77,8 @@ std::string current_trace_id();
 //
 // Минимальный уровень — переменная окружения LOG_LEVEL (error/warn/info/
 // debug), читается один раз при первой записи; строки ниже неё не пишутся
-// вовсе. Не задана или не распознана — debug, то есть пишется всё, как было
-// до появления LOG_LEVEL.
+// вовсе. Не задана или не распознана — info: debug-строки могут нести данные
+// пользователей, поэтому включаются только явно (wallet-api#79).
 void error(const std::string& message);
 void warn(const std::string& message);
 void info(const std::string& message);
